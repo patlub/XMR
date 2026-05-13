@@ -13,18 +13,16 @@ namespace cAlgo.Robots
         private int _positionCounter;
         private int _buyCounter;
         private int _sellCounter;
-        private AverageTrueRange atr;
 
-        private const int AtrPeriods = 14;
         private const int MaxPosPTime = 2;
         private const double MinOrderDistance = 2.5;
         
-        // private double MaxAtrChange = 15;
         private bool EntriesStopped;
 
         private double OpeningBalance;
-        private double MinEquity;
-        private double MaxEquity;
+        private TimeSpan _orderStartTime;
+        private TimeSpan _orderEndTime;
+        private TimeSpan _barStartTime;
 
         [Parameter("Account Size", DefaultValue = 100000)]
         public double AccountSize { get; set; }
@@ -57,16 +55,16 @@ namespace cAlgo.Robots
         protected override void OnStart()
         {
             OpeningBalance = Account.Balance;
-            MinEquity = Account.Equity;
-            MaxEquity = Account.Equity;
             Positions.Opened += PositionsOnOpened;
-            atr = Indicators.AverageTrueRange(Bars, AtrPeriods, MovingAverageType.WilderSmoothing);
+            _orderStartTime = OrderStartTime();
+            _orderEndTime = OrderEndTime();
+            _barStartTime = BarStartTime();
+
         }
 
         private void PositionsOnOpened(PositionOpenedEventArgs args)
         {
-            int lastDashIndex = args.Position.Label.LastIndexOf('-');
-            if (args.Position.Label[(lastDashIndex + 1)..] != RobotName)
+            if (!IsOwnedByRobot(args.Position.Label))
                 return;
             
             switch (args.Position.TradeType)
@@ -106,8 +104,8 @@ namespace cAlgo.Robots
             }
 
             if (EntriesStopped) return;
-            if (Server.Time.TimeOfDay < BarStartTime()
-                || Server.Time.TimeOfDay >= OrderEndTime()) return;
+            if (Server.Time.TimeOfDay < _barStartTime
+                || Server.Time.TimeOfDay >= _orderEndTime) return;
 
             double open = Bars.OpenPrices.Last(1);
             double close = Bars.ClosePrices.Last(1);
@@ -130,12 +128,16 @@ namespace cAlgo.Robots
         void BullOrder(double high, double low, double close)
         {
             if (EntriesStopped) return;
-            if (Server.Time.TimeOfDay <= OrderStartTime()
-                || Server.Time.TimeOfDay >= OrderEndTime()) return;
+            if (Server.Time.TimeOfDay <= _orderStartTime
+                || Server.Time.TimeOfDay >= _orderEndTime) return;
             if (_positionCounter >= MaxPosPDay) return;
             if(_buyCounter >= MaxPosPDir) return;
-            if(BullishPositions(true) >= MaxPosPDir) return;
-            if(BullishPositions(true) + BearishPositions(true) > MaxPosPTime) return;
+            
+            int bullCount = BullishPositions(true);
+            int bearCount = BearishPositions(true);
+            
+            if(bullCount >= MaxPosPDir) return;
+            if(bullCount + bearCount > MaxPosPTime) return;
             
             CloseBullOrders();
 
@@ -151,7 +153,7 @@ namespace cAlgo.Robots
             
             double takeProfitInPips = stopInPips * RR;
             
-            TradeOperation operation = LongOrder(positionVolume, targetPrice,  $"{_counter}-order",
+            LongOrder(positionVolume, targetPrice,  $"{_counter}-order",
                 stopInPips * 2, takeProfitInPips);
             
             // _buyCounter++;
@@ -163,12 +165,16 @@ namespace cAlgo.Robots
         void BearOrder(double high, double low, double close)
         {
             if (EntriesStopped) return;
-            if (Server.Time.TimeOfDay <= OrderStartTime()
-                || Server.Time.TimeOfDay >= OrderEndTime()) return;
+            if (Server.Time.TimeOfDay <= _orderStartTime
+                || Server.Time.TimeOfDay >= _orderEndTime) return;
             if (_positionCounter >= MaxPosPDay) return;
             if(_sellCounter >= MaxPosPDir) return;
-            if(BearishPositions(true) >= MaxPosPDir) return;
-            if(BullishPositions(true) + BearishPositions(true) > MaxPosPTime) return;
+            
+            int bullCount = BullishPositions(true);
+            int bearCount = BearishPositions(true);
+            
+            if(bearCount >= MaxPosPDir) return;
+            if(bullCount + bearCount > MaxPosPTime) return;
             
             CloseBearOrders();
 
@@ -184,7 +190,7 @@ namespace cAlgo.Robots
             
             double takeProfitInPips = stopInPips * RR;
             
-            TradeOperation operation = ShortOrder(positionVolume, targetPrice,  $"{_counter}-order",
+            ShortOrder(positionVolume, targetPrice,  $"{_counter}-order",
                 stopInPips * 2, takeProfitInPips);
             
             // _buyCounter++;
@@ -197,7 +203,7 @@ namespace cAlgo.Robots
         {
             foreach (PendingOrder order in PendingOrders)
             {
-                if (order.Label[(order.Label.LastIndexOf('-') + 1)..] == RobotName)
+                if (IsOwnedByRobot(order.Label))
                     CancelPendingOrder(order);
             }
         }
@@ -207,7 +213,7 @@ namespace cAlgo.Robots
             foreach (PendingOrder order in PendingOrders)
             {
                 if (order.TradeType == TradeType.Buy
-                    && order.Label[(order.Label.LastIndexOf('-') + 1)..] == RobotName)
+                    && IsOwnedByRobot(order.Label))
                     CancelPendingOrder(order);
             }
         }
@@ -217,7 +223,7 @@ namespace cAlgo.Robots
             foreach (PendingOrder order in PendingOrders)
             {
                 if (order.TradeType == TradeType.Sell
-                    && order.Label[(order.Label.LastIndexOf('-') + 1)..] == RobotName)
+                    && IsOwnedByRobot(order.Label))
                     CancelPendingOrder(order);
             }
         }
@@ -228,11 +234,11 @@ namespace cAlgo.Robots
                 return Positions.Count(
                     position => position.TradeType == TradeType.Buy
                                 && position.EntryTime.DayOfYear == Server.Time.DayOfYear
-                                && position.Label[(position.Label.LastIndexOf('-') + 1)..] == RobotName);
+                                && IsOwnedByRobot(position.Label));
 
             return Positions.Count(
                 position => position.TradeType == TradeType.Buy
-                            && position.Label[(position.Label.LastIndexOf('-') + 1)..] == RobotName);
+                            && IsOwnedByRobot(position.Label));
         }
 
         private int BearishPositions(bool daily = false)
@@ -241,11 +247,11 @@ namespace cAlgo.Robots
                 return Positions.Count(
                     position => position.TradeType == TradeType.Sell
                                 && position.EntryTime.DayOfYear == Server.Time.DayOfYear
-                                && position.Label[(position.Label.LastIndexOf('-') + 1)..] == RobotName);
+                                && IsOwnedByRobot(position.Label));
 
             return Positions.Count(
                 position => position.TradeType == TradeType.Sell
-                            && position.Label[(position.Label.LastIndexOf('-') + 1)..] == RobotName);
+                            && IsOwnedByRobot(position.Label));
         }
 
         private double LengthInPips(double PriceA, double PriceB)
@@ -286,9 +292,12 @@ namespace cAlgo.Robots
         private double GetVolume(double riskPercentage, double accountBalance, double stopLossInPips)
         {
             double volume = Symbol.NormalizeVolumeInUnits(riskPercentage / (Math.Abs(stopLossInPips) *
-                Symbol.PipValue / AccountSize * 100));
-            return Math.Floor(volume);
+                Symbol.PipValue / AccountSize * 100), RoundingMode.Down);
+            return volume;
         }
+        
+        private bool IsOwnedByRobot(string label) =>
+            label[(label.LastIndexOf('-') + 1)..] == RobotName;
 
         private TimeSpan OrderStartTime()
         {
@@ -310,12 +319,6 @@ namespace cAlgo.Robots
 
         protected override void OnTick()
         {
-            if (Server.Time.TimeOfDay >= OrderStartTime())
-            {
-                MinEquity = Account.Equity < MinEquity ? Account.Equity : MinEquity;
-                MaxEquity = Account.Equity > MaxEquity ? Account.Equity : MaxEquity;
-            }
-
             if (IsMaxDrawDown())
             {
                 Liquidate();
@@ -366,15 +369,13 @@ namespace cAlgo.Robots
         {
             foreach (var position in Positions)
             {
-                int lastDashIndex = position.Label.LastIndexOf('-');
-                if (position.Label[(lastDashIndex + 1)..] == RobotName)
+                if (IsOwnedByRobot(position.Label))
                     ClosePosition(position);
             }
 
             foreach (var pendingOrder in PendingOrders)
             {
-                int lastDashIndex = pendingOrder.Label.LastIndexOf('-');
-                if (pendingOrder.Label[(lastDashIndex + 1)..] == RobotName)
+                if (IsOwnedByRobot(pendingOrder.Label))
                     CancelPendingOrder(pendingOrder);
             }
         }
