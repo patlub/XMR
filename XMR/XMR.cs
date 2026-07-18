@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using cAlgo.API;
 using cAlgo.API.Indicators;
@@ -10,19 +11,11 @@ namespace cAlgo.Robots
     {
         private const string RobotName = "XMR";
         private int _counter;
-        private int _positionCounter;
-        private int _buyCounter;
-        private int _sellCounter;
-
-        private const int MaxPosPTime = 2;
-        private const double MinOrderDistance = 2.5;
-        
         private bool EntriesStopped;
 
         private double OpeningBalance;
         private TimeSpan _orderStartTime;
         private TimeSpan _orderEndTime;
-        private TimeSpan _barStartTime;
 
         [Parameter("Account Size", DefaultValue = 100000)]
         public double AccountSize { get; set; }
@@ -33,211 +26,248 @@ namespace cAlgo.Robots
         [Parameter("Max Profit", DefaultValue = 10000)]
         public double MaxProfit { get; set; }
 
-        // [Parameter("1st Daily Profit", DefaultValue = 1500)]
-        // public double FirstDailyProfit { get; set; }
-
         [Parameter("Max DD", DefaultValue = 10000)]
         public double MaxDrawDown { get; set; }
 
         [Parameter("Max Daily DD", DefaultValue = 1000)]
         public double MaxDailyDrawDown { get; set; }
-        
+
         [Parameter("RR", DefaultValue = 20)] public double RR { get; set; }
-        [Parameter("MaxPosPDay", DefaultValue = 2)] public int MaxPosPDay { get; set; }
-        [Parameter("MaxPosPDir", DefaultValue = 1)] public int MaxPosPDir { get; set; }
-        [Parameter("MinStopPips", DefaultValue = 3.5)] public double MinStopInPips { get; set; }
+
+        [Parameter("SecondaryRR", DefaultValue = 1)]
+        public double SecondaryRR { get; set; }
+        
+        [Parameter("CoverRR", DefaultValue = 2)]
+        public double CoverRR { get; set; }
+        
+        [Parameter("ReducedCoverSL", DefaultValue = 3.3)]
+        public double ReducedCoverStop { get; set; }
+        
+        [Parameter("MaxPosPDir", DefaultValue = 1)]
+        public int MaxPosPDir { get; set; }
+
+        [Parameter("MinStopPips", DefaultValue = 3.5)]
+        public double MinStopInPips { get; set; }
+        
+        [Parameter("CoverStopPips", DefaultValue = 3.3)]
+        public double CoverStopInPips { get; set; }
+
         [Parameter("Start hour", DefaultValue = 9, MaxValue = 23, MinValue = 00)]
         public int StartHour { get; set; }
 
         [Parameter("Start minute", DefaultValue = 15, MaxValue = 59, MinValue = 00)]
         public int StartMinute { get; set; }
-        
+
         protected override void OnStart()
         {
             OpeningBalance = Account.Balance;
-            Positions.Opened += PositionsOnOpened;
             _orderStartTime = OrderStartTime();
             _orderEndTime = OrderEndTime();
-            _barStartTime = BarStartTime();
-
+            Positions.Closed += PositionsOnClosed;
         }
-
-        private void PositionsOnOpened(PositionOpenedEventArgs args)
+        
+        private void PositionsOnClosed(PositionClosedEventArgs args)
         {
             if (!IsOwnedByRobot(args.Position.Label))
                 return;
             
-            switch (args.Position.TradeType)
+            // close sentinel when primary closes
+            string segment = args.Position.Label.Split('-')[1];
+            
+            if (segment == "trigger")
             {
-                case TradeType.Buy:
-                    _buyCounter++;
-                    _positionCounter++;
-                    
-                    break;
-                    
-                case TradeType.Sell:
-                    _sellCounter++;
-                    _positionCounter++;
-                    
-                    break;
-            }
+                if (args.Reason != PositionCloseReason.StopLoss) return;
 
-            if (_positionCounter >= MaxPosPDay)
-            {
-                StopEntries();
-                CloseOrders();
+                int bullCount = BullishPositions(true);
+                int bearCount = BearishPositions(true);
+
+                string pfx = args.Position.Label.Split('-')[0];
+                double barLengthInPips = double.Parse(
+                    args.Position.Label.Split('-')[2],
+                    System.Globalization.CultureInfo.InvariantCulture);
+                
+                double oneR = barLengthInPips;
+                double stopInPips = barLengthInPips;
+                stopInPips = stopInPips < MinStopInPips ? MinStopInPips : stopInPips;
+                stopInPips += stopInPips / 5;
+
+                double positionVolume = GetVolume(PercentRisk, AccountSize, stopInPips);
+                double coverVolume = GetVolume(PercentRisk, AccountSize, CoverStopInPips);
+
+                if (args.Position.TradeType == TradeType.Sell)
+                {
+                    if(bullCount >= MaxPosPDir) return;
+                    double riskToReward = bullCount > 0 ? SecondaryRR : RR;
+                    double takeProfit = oneR * riskToReward;
+                    
+                    // Trigger was a sell, real position is a buy
+                    LongPosition(riskToReward, $"{pfx}-position-{stopInPips}",
+                        stopInPips, positionVolume, takeProfit);
+
+                    ShortPosition(CoverRR, $"{pfx}-cover-{CoverStopInPips}",
+                        CoverStopInPips, coverVolume);
+                }
+                else if (args.Position.TradeType == TradeType.Buy)
+                {
+                    if(bearCount >= MaxPosPDir) return;
+                    double riskToReward = bearCount > 0 ? SecondaryRR : RR;
+                    double takeProfit = oneR * riskToReward;
+
+                    // Trigger was a buy, real position is a sell
+                    ShortPosition(riskToReward, $"{pfx}-position-{stopInPips}",
+                        stopInPips, positionVolume, takeProfit);
+
+                    LongPosition(CoverRR, $"{pfx}-cover-{CoverStopInPips}",
+                        CoverStopInPips, coverVolume);
+                }
             }
         }
-
+        
         protected override void OnBar()
         {
-            // PositionStopOut(Bars.ClosePrices.Last(1));
+            // PositionStopOut(
+            //     Bars.ClosePrices.Last(1), 
+            //     Bars.LowPrices.Last(1), 
+            //     Bars.HighPrices.Last(1)
+            //     );
             
             if (IsCloseOfDay())
             {
-                _positionCounter = 0;
-                _buyCounter = 0;
-                _sellCounter = 0;
                 OpeningBalance = Account.Balance;
                 CloseOrders();
                 ResumeEntries();
             }
-
+            
             if (EntriesStopped) return;
-            if (Server.Time.TimeOfDay < _barStartTime
-                || Server.Time.TimeOfDay >= _orderEndTime) return;
 
-            double open = Bars.OpenPrices.Last(1);
-            double close = Bars.ClosePrices.Last(1);
             double high = Bars.HighPrices.Last(1);
             double low = Bars.LowPrices.Last(1);
-            
-            bool bull = close > open;
-            bool bear = close < open;
-            
-            if (bull)
+
+            bool bull = Bars.ClosePrices.Last(1) > Bars.OpenPrices.Last(1);
+            bool bear = Bars.ClosePrices.Last(1) < Bars.OpenPrices.Last(1);
+
+            if (bear)
             {
-                BearOrder(high, low, close);
+                BearOrder(low, high);
             }
-            else if (bear)
+            else if (bull)
             {
-                BullOrder(high, low, close);
+                BullOrder(low, high);
             }
         }
 
-        void BullOrder(double high, double low, double close)
+        void BullOrder(double low, double high)
         {
             if (EntriesStopped) return;
             if (Server.Time.TimeOfDay <= _orderStartTime
                 || Server.Time.TimeOfDay >= _orderEndTime) return;
-            if (_positionCounter >= MaxPosPDay) return;
-            if(_buyCounter >= MaxPosPDir) return;
             
-            int bullCount = BullishPositions(true);
-            int bearCount = BearishPositions(true);
-            
-            if(bullCount >= MaxPosPDir) return;
-            if(bullCount + bearCount > MaxPosPTime) return;
-            
-            CloseBullOrders();
+            // Close any existing bear trigger
+            var existingTrigger = Positions.FirstOrDefault(p =>
+                IsOwnedByRobot(p.Label) &&
+                p.Label.Split('-')[1] == "trigger" &&
+                p.TradeType == TradeType.Buy);
+            if (existingTrigger != null)
+                ClosePosition(existingTrigger);
 
-            double stopInPips = LengthInPips(low, high + Symbol.PipSize * 0.3);
-            stopInPips = stopInPips < MinStopInPips ? MinStopInPips : stopInPips;
-            
-            double positionVolume = GetVolume(PercentRisk, AccountSize, stopInPips);
-            double targetPrice = high + Symbol.PipSize * 0.3;
+            double barLengthInPips = LengthInPips(low, high);
+            double buffer = Math.Max(barLengthInPips / 10, 1);
+            double triggerStop = barLengthInPips + buffer;
 
-            targetPrice = LengthInPips(targetPrice, close) < MinOrderDistance
-                ? close + Symbol.PipSize * 2.5
-                : targetPrice;
-            
-            double takeProfitInPips = stopInPips * RR;
-            
-            LongOrder(positionVolume, targetPrice,  $"{_counter}-order",
-                stopInPips * 2, takeProfitInPips);
-            
-            // _buyCounter++;
-            // _positionCounter++;
+            ExecuteMarketOrder(TradeType.Buy, SymbolName,
+                Symbol.NormalizeVolumeInUnits(Symbol.VolumeInUnitsMin, RoundingMode.Down),
+                $"{_counter}-trigger-{barLengthInPips}-{RobotName}",
+                triggerStop, null);
+
             _counter++;
-            
         }
-        
-        void BearOrder(double high, double low, double close)
+
+        void BearOrder(double low, double high)
         {
             if (EntriesStopped) return;
             if (Server.Time.TimeOfDay <= _orderStartTime
                 || Server.Time.TimeOfDay >= _orderEndTime) return;
-            if (_positionCounter >= MaxPosPDay) return;
-            if(_sellCounter >= MaxPosPDir) return;
-            
-            int bullCount = BullishPositions(true);
-            int bearCount = BearishPositions(true);
-            
-            if(bearCount >= MaxPosPDir) return;
-            if(bullCount + bearCount > MaxPosPTime) return;
-            
-            CloseBearOrders();
 
-            double stopInPips = LengthInPips(high, low - Symbol.PipSize * 0.3);
-            stopInPips = stopInPips < MinStopInPips ? MinStopInPips : stopInPips;
-            
-            double positionVolume = GetVolume(PercentRisk, AccountSize, stopInPips);
-            double targetPrice = low - Symbol.PipSize * 0.3;
+            // Close any existing bull trigger
+            var existingTrigger = Positions.FirstOrDefault(p =>
+                IsOwnedByRobot(p.Label) &&
+                p.Label.Split('-')[1] == "trigger" &&
+                p.TradeType == TradeType.Sell);
+            if (existingTrigger != null)
+                ClosePosition(existingTrigger);
 
-            targetPrice = LengthInPips(targetPrice, close) < MinOrderDistance
-                ? close - Symbol.PipSize * 2.5
-                : targetPrice;
-            
-            double takeProfitInPips = stopInPips * RR;
-            
-            ShortOrder(positionVolume, targetPrice,  $"{_counter}-order",
-                stopInPips * 2, takeProfitInPips);
-            
-            // _buyCounter++;
-            // _positionCounter++;
+            double barLengthInPips = LengthInPips(low, high);
+            double buffer = Math.Max(barLengthInPips / 10, 1);
+            double triggerStop = barLengthInPips + buffer;
+
+            ExecuteMarketOrder(TradeType.Sell, SymbolName,
+                Symbol.NormalizeVolumeInUnits(Symbol.VolumeInUnitsMin, RoundingMode.Down),
+                $"{_counter}-trigger-{barLengthInPips}-{RobotName}",
+                triggerStop, null);
+
             _counter++;
-            
         }
         
+        private void PositionStopOut(double close, double low, double high)
+        {
+            foreach (Position position in Positions)
+            {
+                if (position.Label.Split('-')[1] != "cover") continue;
+                if (!IsOwnedByRobot(position.Label)) continue;
+                
+                double pipsDrawDown = LengthInPips(close, position.EntryPrice);
+                
+                if (position.TradeType == TradeType.Buy
+                    && position.EntryPrice > close
+                    && Bars.OpenPrices.Last(1) > Bars.ClosePrices.Last(1))
+                {
+                    if (pipsDrawDown > CoverStopInPips / 2)
+                    {
+                        ClosePosition(position);
+                    }
+                    else if(LengthInPips(low, position.EntryPrice) > CoverStopInPips / 2)
+                    {
+                        position.ModifyStopLossPips(ReducedCoverStop);
+                    }
+                }
+
+                else if (position.TradeType == TradeType.Sell
+                         && position.EntryPrice < close
+                         && Bars.OpenPrices.Last(1) < Bars.ClosePrices.Last(1))
+                {
+                    if (pipsDrawDown > CoverStopInPips / 2)
+                    {
+                        ClosePosition(position);
+                    }
+                    else if(LengthInPips(high, position.EntryPrice) > CoverStopInPips / 2)
+                    {
+                        position.ModifyStopLossPips(ReducedCoverStop);
+                    }
+                }
+            }
+        }
+
         private void CloseOrders()
         {
-            foreach (PendingOrder order in PendingOrders)
+            foreach (Position position in Positions)
             {
-                if (IsOwnedByRobot(order.Label))
-                    CancelPendingOrder(order);
+                if (IsOwnedByRobot(position.Label) && position.Label.Split('-')[1] == "trigger")
+                    ClosePosition(position);
             }
         }
-        
-        private void CloseBullOrders()
-        {
-            foreach (PendingOrder order in PendingOrders)
-            {
-                if (order.TradeType == TradeType.Buy
-                    && IsOwnedByRobot(order.Label))
-                    CancelPendingOrder(order);
-            }
-        }
-        
-        private void CloseBearOrders()
-        {
-            foreach (PendingOrder order in PendingOrders)
-            {
-                if (order.TradeType == TradeType.Sell
-                    && IsOwnedByRobot(order.Label))
-                    CancelPendingOrder(order);
-            }
-        }
-        
+
         private int BullishPositions(bool daily = false)
         {
             if (daily)
                 return Positions.Count(
                     position => position.TradeType == TradeType.Buy
+                                && position.Label.Split('-')[1] == "position"
                                 && position.EntryTime.DayOfYear == Server.Time.DayOfYear
                                 && IsOwnedByRobot(position.Label));
 
             return Positions.Count(
                 position => position.TradeType == TradeType.Buy
+                            && position.Label.Split('-')[1] == "position"
                             && IsOwnedByRobot(position.Label));
         }
 
@@ -246,11 +276,13 @@ namespace cAlgo.Robots
             if (daily)
                 return Positions.Count(
                     position => position.TradeType == TradeType.Sell
+                                && position.Label.Split('-')[1] == "position"
                                 && position.EntryTime.DayOfYear == Server.Time.DayOfYear
                                 && IsOwnedByRobot(position.Label));
 
             return Positions.Count(
                 position => position.TradeType == TradeType.Sell
+                            && position.Label.Split('-')[1] == "position"
                             && IsOwnedByRobot(position.Label));
         }
 
@@ -258,36 +290,23 @@ namespace cAlgo.Robots
         {
             return Math.Abs(PriceA - PriceB) / Symbol.PipSize;
         }
-        
-        private TradeOperation ShortOrder(double vol, double targetPrice,
-            string label, double stopLoss, double takeProfit)
+
+        private TradeResult ShortPosition(double RiskToReward, string Label, double StopInPips,
+            double vol, double? takeProfit = null)
         {
-            label = $"{label}-{RobotName}";
-            return PlaceStopOrderAsync(
-                TradeType.Sell,
-                SymbolName,
-                vol,
-                targetPrice,
-                label,
-                stopLoss,
-                takeProfit
-            );
+            Label = $"{Label}-{RobotName}";
+            double tp = takeProfit ?? StopInPips * RiskToReward;
+            return ExecuteMarketOrder(TradeType.Sell, SymbolName, vol, Label, StopInPips, tp);
         }
-        
-        private TradeOperation LongOrder(double vol, double targetPrice,
-            string label, double stopLoss, double takeProfit)
+
+        private TradeResult LongPosition(double RiskToReward, string Label, double StopInPips,
+            double vol, double? takeProfit = null)
         {
-            label = $"{label}-{RobotName}";
-            return PlaceStopOrderAsync(
-                TradeType.Buy,
-                SymbolName,
-                vol,
-                targetPrice,
-                label,
-                stopLoss,
-                takeProfit
-            );
+            Label = $"{Label}-{RobotName}";
+            double tp = takeProfit ?? StopInPips * RiskToReward;
+            return ExecuteMarketOrder(TradeType.Buy, SymbolName, vol, Label, StopInPips, tp);
         }
+
 
         private double GetVolume(double riskPercentage, double accountBalance, double stopLossInPips)
         {
@@ -295,7 +314,7 @@ namespace cAlgo.Robots
                 Symbol.PipValue / AccountSize * 100), RoundingMode.Down);
             return volume;
         }
-        
+
         private bool IsOwnedByRobot(string label) =>
             label[(label.LastIndexOf('-') + 1)..] == RobotName;
 
@@ -309,12 +328,6 @@ namespace cAlgo.Robots
         {
             TimeSpan orderEndTime = new TimeSpan(23, 00, 0);
             return orderEndTime;
-        }
-        
-        private TimeSpan BarStartTime()
-        {
-            TimeSpan barStartTime = new TimeSpan(8, 15, 0);
-            return barStartTime;
         }
 
         protected override void OnTick()
@@ -330,7 +343,7 @@ namespace cAlgo.Robots
                 Liquidate();
                 StopEntries();
             }
-            
+
             if (IsMaxProfit())
             {
                 Liquidate();
@@ -382,7 +395,8 @@ namespace cAlgo.Robots
 
         private bool IsCloseOfDay()
         {
-            return Server.Time is { Hour: 23, Minute: 0 };
+            return Server.Time.TimeOfDay >= new TimeSpan(22, 59, 0)
+                   && Server.Time.TimeOfDay <= new TimeSpan(23, 1, 0);
         }
 
         protected override void OnStop()
