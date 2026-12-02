@@ -33,6 +33,15 @@ namespace cAlgo.Robots
         [Parameter("EBS", DefaultValue = false)]
         public bool EBS { get; set; }
 
+        [Parameter("EBS Multiplier 1", DefaultValue = 1, MinValue = 0.01, Group = "EBS")]
+        public double EbsMultiplier1 { get; set; }
+
+        [Parameter("EBS Multiplier 2", DefaultValue = 3, MinValue = 0.01, Group = "EBS")]
+        public double EbsMultiplier2 { get; set; }
+
+        [Parameter("EBS Multiplier 3", DefaultValue = 5, MinValue = 0.01, Group = "EBS")]
+        public double EbsMultiplier3 { get; set; }
+
         [Parameter("Account Size", DefaultValue = 100000)]
         public double AccountSize { get; set; }
 
@@ -91,7 +100,9 @@ namespace cAlgo.Robots
 
             double riskMultiplier = 1;
             if (isMain && EBS)
-                riskMultiplier = _mainCount == 0 ? 1 : _mainCount == 1 ? 3 : 5;
+                riskMultiplier = _mainCount == 0 ? EbsMultiplier1
+                               : _mainCount == 1 ? EbsMultiplier2
+                               : EbsMultiplier3;
 
             double positionVolume = GetVolume(PercentRisk * riskMultiplier, AccountSize, stopInPips);
             double riskToReward = isMain ? MainRR : MinorRR;
