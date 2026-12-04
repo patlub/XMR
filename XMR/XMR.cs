@@ -22,6 +22,7 @@ namespace cAlgo.Robots
         private int _mainCount;
         private int _minorCount;
         private bool EntriesStopped;
+        private bool _minorStopped;
 
         private double OpeningBalance;
         private TimeSpan _orderStartTime;
@@ -74,6 +75,27 @@ namespace cAlgo.Robots
                 return;
 
             string segment = args.Position.Label.Split('-')[1];
+
+            // a take profit ends the day for that kind
+            if (args.Reason == PositionCloseReason.TakeProfit)
+            {
+                if (segment == "main")
+                {
+                    // main TP: stop all triggers and entries until the next day
+                    EntriesStopped = true;
+                    CloseOrders();
+                    return;
+                }
+
+                if (segment == "minor")
+                {
+                    // minor TP: stop minor triggers and entries until the next day
+                    _minorStopped = true;
+                    CloseOrders(isMain: false);
+                    return;
+                }
+            }
+
             if (segment != "trigger") return;
             if (args.Reason != PositionCloseReason.TakeProfit) return;
 
@@ -87,6 +109,10 @@ namespace cAlgo.Robots
                           || (direction == TradeType.Sell && DayDirection == DayDirectionType.Sell);
 
             string kind = isMain ? "main" : "minor";
+
+            // stopped for the day after a take profit
+            if (EntriesStopped) return;
+            if (!isMain && _minorStopped) return;
 
             // daily cap
             if (isMain && _mainCount >= MaxMainPerDay) return;
@@ -127,6 +153,7 @@ namespace cAlgo.Robots
                 OpeningBalance = Account.Balance;
                 _mainCount = 0;
                 _minorCount = 0;
+                _minorStopped = false;
                 CloseOrders();
                 ResumeEntries();
             }
@@ -158,6 +185,8 @@ namespace cAlgo.Robots
             if (Server.Time.TimeOfDay <= _orderStartTime
                 || Server.Time.TimeOfDay >= _orderEndTime) return;
 
+            if (!CanOpenTrigger(TradeType.Buy)) return;
+
             // Close any existing buy trigger
             var existingTrigger = Positions.FirstOrDefault(p =>
                 IsOwnedByRobot(p.Label) &&
@@ -185,6 +214,8 @@ namespace cAlgo.Robots
             if (EntriesStopped) return;
             if (Server.Time.TimeOfDay <= _orderStartTime
                 || Server.Time.TimeOfDay >= _orderEndTime) return;
+
+            if (!CanOpenTrigger(TradeType.Sell)) return;
 
             // Close any existing sell trigger
             var existingTrigger = Positions.FirstOrDefault(p =>
@@ -236,6 +267,40 @@ namespace cAlgo.Robots
                 if (IsOwnedByRobot(position.Label) && position.Label.Split('-')[1] == "trigger")
                     ClosePosition(position);
             }
+        }
+
+        // close only the triggers of one kind (main or minor)
+        private void CloseOrders(bool isMain)
+        {
+            foreach (Position position in Positions)
+            {
+                if (IsOwnedByRobot(position.Label)
+                    && position.Label.Split('-')[1] == "trigger"
+                    && IsMainDirection(position.TradeType) == isMain)
+                    ClosePosition(position);
+            }
+        }
+
+        private bool IsMainDirection(TradeType direction)
+        {
+            return (direction == TradeType.Buy && DayDirection == DayDirectionType.Buy)
+                   || (direction == TradeType.Sell && DayDirection == DayDirectionType.Sell);
+        }
+
+        // no new trigger when stopped for the day or a position that way is open
+        private bool CanOpenTrigger(TradeType direction)
+        {
+            bool isMain = IsMainDirection(direction);
+
+            if (EntriesStopped) return false;
+            if (!isMain && _minorStopped) return false;
+
+            bool positionOpen = Positions.Any(p =>
+                IsOwnedByRobot(p.Label) &&
+                p.Label.Split('-')[1] != "trigger" &&
+                p.TradeType == direction);
+
+            return !positionOpen;
         }
 
         // open positions of a kind ("main" or "minor") opened today
