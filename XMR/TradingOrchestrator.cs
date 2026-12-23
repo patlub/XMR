@@ -9,7 +9,7 @@ namespace cAlgo.Robots
     {
         private const string RobotName = "XMR";
         private readonly Robot _robot;
-        private readonly double _accountSize, _riskReward;
+        private readonly double _accountSize, _firstBatchRR, _secondBatchRR;
         private readonly TimeSpan _startTime;
         private readonly StrategyEngine _strategy;
         private readonly RiskManagementEngine _risk;
@@ -19,9 +19,9 @@ namespace cAlgo.Robots
         private int _counter, _openedTrades, _stopLossClosures;
         private bool _entriesStopped;
 
-        public TradingOrchestrator(Robot robot, double accountSize, double risk, double riskReward, TimeSpan startTime)
+        public TradingOrchestrator(Robot robot, double accountSize, double risk, double firstBatchRR, double secondBatchRR, TimeSpan startTime)
         {
-            _robot = robot; _accountSize = accountSize; _riskReward = riskReward; _startTime = startTime;
+            _robot = robot; _accountSize = accountSize; _firstBatchRR = firstBatchRR; _secondBatchRR = secondBatchRR; _startTime = startTime;
             _strategy = new StrategyEngine(robot);
             _risk = new RiskManagementEngine(robot.Symbol, accountSize, risk);
             _execution = new ExecutionEngine(robot, RobotName);
@@ -51,7 +51,10 @@ namespace cAlgo.Robots
             var old = _robot.Positions.FirstOrDefault(p => Owned(p.Label) && Segment(p.Label) == "trigger" && p.TradeType == side);
             if (old != null) _execution.Close(old);
             double length = Pips(low, high);
-            double target = side == TradeType.Buy ? high + length * _robot.Symbol.PipSize : low - length * _robot.Symbol.PipSize;
+            double minimumEdgeDistance = 5.5 * _robot.Symbol.PipSize;
+            double target = side == TradeType.Buy
+                ? Math.Max(high + length * _robot.Symbol.PipSize, low + minimumEdgeDistance)
+                : Math.Min(low - length * _robot.Symbol.PipSize, high - minimumEdgeDistance);
             double tp = Math.Max(0.5, Pips(side == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid, target));
             double invalidation = side == TradeType.Buy ? low : high;
             var result = _execution.Market(side, _risk.TriggerVolume(), string.Format(CultureInfo.InvariantCulture,
@@ -66,9 +69,14 @@ namespace cAlgo.Robots
             if (Segment(p.Label) == "trigger")
             {
                 if (args.Reason != PositionCloseReason.TakeProfit || _entriesStopped || _openedTrades >= 4 || OpenRealTrades() >= 2) return;
-                double barLength = double.Parse(p.Label.Split('-')[2], CultureInfo.InvariantCulture);
-                double stop = barLength * 1.7;
-                var result = _execution.Market(p.TradeType, _risk.PositionVolume(stop), "trade-" + (++_openedTrades), stop, stop * _riskReward);
+                string[] triggerLabel = p.Label.Split('-');
+                double stopLevel = double.Parse(triggerLabel[3], CultureInfo.InvariantCulture);
+                double entryPrice = p.TradeType == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid;
+                double stop = Pips(entryPrice, stopLevel) + 1;
+                if (stop <= 0) return;
+                int tradeNumber = _openedTrades + 1;
+                double riskReward = tradeNumber <= 2 ? _firstBatchRR : _secondBatchRR;
+                var result = _execution.Market(p.TradeType, _risk.PositionVolume(stop), "trade-" + (++_openedTrades), stop, stop * riskReward);
                 _persistence.Record("entry", result.IsSuccessful ? "trade " + _openedTrades + " opened" : "order failed");
                 if (!result.IsSuccessful) _openedTrades--;
                 return;
