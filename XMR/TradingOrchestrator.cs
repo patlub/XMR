@@ -184,10 +184,6 @@ namespace cAlgo.Robots
         private static string Segment(string label)
         {
             string[] parts = label.Split('-');
-            if (parts.Length > 1 && parts[1] == "trigger") return "trigger";
-            if (parts.Length > 1 && parts[1] == "trade") return "trade";
-            // Support real trade labels created by the previous version: "trade-1-XMR".
-            if (parts.Length > 1 && parts[0] == "trade") return "trade";
             return parts.Length > 1 ? parts[1] : string.Empty;
         }
 
@@ -196,8 +192,6 @@ namespace cAlgo.Robots
             string[] parts = label.Split('-');
             if (parts.Length > 2 && parts[1] == "trade" && int.TryParse(parts[2], out int batch))
                 return batch;
-            if (parts.Length > 1 && parts[0] == "trade" && int.TryParse(parts[1], out int legacyNumber))
-                return legacyNumber <= 2 ? 1 : 2;
             return 0;
         }
         private static bool Owned(string label) => label.EndsWith("-" + RobotName, StringComparison.Ordinal);
