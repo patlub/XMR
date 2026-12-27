@@ -58,7 +58,8 @@ namespace cAlgo.Robots
 
         private void OpenTrigger(TradeType side, double low, double high)
         {
-            var old = _robot.Positions.FirstOrDefault(p => Owned(p.Label) && Segment(p.Label) == "trigger" && p.TradeType == side);
+            var old = _robot.Positions.FirstOrDefault(p => IsThisRobotPosition(p)
+                && Segment(p.Label) == "trigger" && p.TradeType == side);
             if (!CanTrigger(side)) return;
             if (old != null) _execution.Close(old);
             double length = Pips(low, high);
@@ -78,7 +79,7 @@ namespace cAlgo.Robots
         {
             EnsureCurrentDay();
             var p = args.Position;
-            if (!Owned(p.Label)) return;
+            if (!IsThisRobotPosition(p)) return;
             // Closures from a prior calendar day must not change today's batch state.
             if (p.EntryTime.Date != _stateDate) return;
             if (Segment(p.Label) == "trigger")
@@ -123,7 +124,7 @@ namespace cAlgo.Robots
         private void InvalidateTriggers()
         {
             double close = _robot.Bars.ClosePrices.Last(1);
-            foreach (var p in _robot.Positions.Where(p => Owned(p.Label) && Segment(p.Label) == "trigger").ToArray())
+            foreach (var p in _robot.Positions.Where(p => IsThisRobotPosition(p) && Segment(p.Label) == "trigger").ToArray())
             {
                 double level = double.Parse(p.Label.Split('-')[3], CultureInfo.InvariantCulture);
                 if ((p.TradeType == TradeType.Sell && close > level) || (p.TradeType == TradeType.Buy && close < level)) _execution.Close(p);
@@ -131,12 +132,13 @@ namespace cAlgo.Robots
         }
         private void CloseTriggers()
         {
-            foreach (var p in _robot.Positions.Where(p => Owned(p.Label) && Segment(p.Label) == "trigger").ToArray()) _execution.Close(p);
+            foreach (var p in _robot.Positions.Where(p => IsThisRobotPosition(p) && Segment(p.Label) == "trigger").ToArray()) _execution.Close(p);
         }
         private bool CanTrigger(TradeType side)
         {
             if (_entriesStopped || _openedTrades >= 4 || OpenRealTrades() >= 2) return false;
-            bool realPositionOnSide = _robot.Positions.Any(p => Owned(p.Label) && Segment(p.Label) == "trade" && p.TradeType == side);
+            bool realPositionOnSide = _robot.Positions.Any(p => IsThisRobotPosition(p)
+                && Segment(p.Label) == "trade" && p.TradeType == side);
             return !realPositionOnSide && EligibleBatch(side) != 0;
         }
 
@@ -152,11 +154,11 @@ namespace cAlgo.Robots
 
         private HashSet<TradeType> BatchSides(int batch) => batch == 1 ? _firstBatchSides : _secondBatchSides;
 
-        private int OpenRealTrades() => _robot.Positions.Count(p => Owned(p.Label) && Segment(p.Label) == "trade");
+        private int OpenRealTrades() => _robot.Positions.Count(p => IsThisRobotPosition(p) && Segment(p.Label) == "trade");
 
         private void RestoreOpenTradeState()
         {
-            foreach (var position in _robot.Positions.Where(p => Owned(p.Label)
+            foreach (var position in _robot.Positions.Where(p => IsThisRobotPosition(p)
                          && Segment(p.Label) == "trade" && p.EntryTime.Date == _stateDate))
             {
                 int batch = TradeBatch(position.Label);
@@ -179,7 +181,7 @@ namespace cAlgo.Robots
             _secondBatchSides.Clear();
 
             foreach (var trigger in _robot.Positions
-                         .Where(p => Owned(p.Label) && Segment(p.Label) == "trigger" && p.EntryTime.Date < today)
+                         .Where(p => IsThisRobotPosition(p) && Segment(p.Label) == "trigger" && p.EntryTime.Date < today)
                          .ToArray())
                 _execution.Close(trigger);
         }
@@ -196,6 +198,9 @@ namespace cAlgo.Robots
                 return batch;
             return 0;
         }
+        private bool IsThisRobotPosition(Position position) =>
+            position.SymbolName == _robot.SymbolName && Owned(position.Label);
+
         private static bool Owned(string label) => label.EndsWith("-" + RobotName, StringComparison.Ordinal);
         private double Pips(double a, double b) => Math.Abs(a - b) / _robot.Symbol.PipSize;
     }
