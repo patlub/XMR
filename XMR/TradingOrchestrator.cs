@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Collections.Generic;
 using cAlgo.API;
 
 namespace cAlgo.Robots
@@ -16,8 +17,12 @@ namespace cAlgo.Robots
         private readonly ExecutionEngine _execution;
         private readonly PersistenceAnalyticsEngine _persistence;
         private readonly MonitoringReportingEngine _monitoring;
-        private int _counter, _openedTrades, _stopLossClosures;
+        private int _counter, _openedTrades;
         private bool _entriesStopped;
+        private DateTime _stateDate;
+        private readonly HashSet<TradeType> _firstBatchSides = new HashSet<TradeType>();
+        private readonly HashSet<TradeType> _firstBatchStoppedSides = new HashSet<TradeType>();
+        private readonly HashSet<TradeType> _secondBatchSides = new HashSet<TradeType>();
 
         public TradingOrchestrator(Robot robot, double accountSize, double risk, double firstBatchRR, double secondBatchRR, double triggerTpMinimumPips, TimeSpan startTime)
         {
@@ -30,16 +35,21 @@ namespace cAlgo.Robots
             _monitoring = new MonitoringReportingEngine(robot);
         }
 
-        public void Start() { _robot.Positions.Closed += PositionClosed; _monitoring.Report("started"); }
+        public void Start()
+        {
+            EnsureCurrentDay();
+            RestoreOpenTradeState();
+            _robot.Positions.Closed += PositionClosed;
+            _monitoring.Report("started");
+        }
         public void Stop() { _robot.Positions.Closed -= PositionClosed; _monitoring.Report("stopped"); }
 
         public void OnBar()
         {
+            EnsureCurrentDay();
             InvalidateTriggers();
             if (_robot.Server.Time.TimeOfDay >= new TimeSpan(22, 59, 0) && _robot.Server.Time.TimeOfDay <= new TimeSpan(23, 1, 0))
             {
-                _openedTrades = _stopLossClosures = 0;
-                _entriesStopped = false;
                 CloseTriggers();
             }
             if (_entriesStopped || _robot.Server.Time.TimeOfDay <= _startTime || _robot.Server.Time.TimeOfDay >= new TimeSpan(23, 0, 0)) return;
@@ -48,8 +58,8 @@ namespace cAlgo.Robots
 
         private void OpenTrigger(TradeType side, double low, double high)
         {
-            if (!CanTrigger(side)) return;
             var old = _robot.Positions.FirstOrDefault(p => Owned(p.Label) && Segment(p.Label) == "trigger" && p.TradeType == side);
+            if (!CanTrigger(side)) return;
             if (old != null) _execution.Close(old);
             double length = Pips(low, high);
             double minimumEdgeDistance = _triggerTpMinimumPips * _robot.Symbol.PipSize;
@@ -66,21 +76,30 @@ namespace cAlgo.Robots
 
         private void PositionClosed(PositionClosedEventArgs args)
         {
+            EnsureCurrentDay();
             var p = args.Position;
             if (!Owned(p.Label)) return;
+            // Closures from a prior calendar day must not change today's batch state.
+            if (p.EntryTime.Date != _stateDate) return;
             if (Segment(p.Label) == "trigger")
             {
                 if (args.Reason != PositionCloseReason.TakeProfit || _entriesStopped || _openedTrades >= 4 || OpenRealTrades() >= 2) return;
+                int batch = EligibleBatch(p.TradeType);
+                if (batch == 0) return;
                 string[] triggerLabel = p.Label.Split('-');
                 double stopLevel = double.Parse(triggerLabel[3], CultureInfo.InvariantCulture);
                 double entryPrice = p.TradeType == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid;
                 double stop = Pips(entryPrice, stopLevel) + 1;
                 if (stop <= 0) return;
-                int tradeNumber = _openedTrades + 1;
-                double riskReward = tradeNumber <= 2 ? _firstBatchRR : _secondBatchRR;
-                var result = _execution.Market(p.TradeType, _risk.PositionVolume(stop), "trade-" + (++_openedTrades), stop, stop * riskReward);
+                double riskReward = batch == 1 ? _firstBatchRR : _secondBatchRR;
+                var result = _execution.Market(p.TradeType, _risk.PositionVolume(stop),
+                    _counter++ + "-trade-" + batch + "-" + p.TradeType, stop, stop * riskReward);
+                if (result.IsSuccessful)
+                {
+                    _openedTrades++;
+                    BatchSides(batch).Add(p.TradeType);
+                }
                 _persistence.Record("entry", result.IsSuccessful ? "trade " + _openedTrades + " opened" : "order failed");
-                if (!result.IsSuccessful) _openedTrades--;
                 return;
             }
             if (Segment(p.Label) != "trade") return;
@@ -92,9 +111,10 @@ namespace cAlgo.Robots
             }
             else if (args.Reason == PositionCloseReason.StopLoss)
             {
-                _stopLossClosures++;
+                if (TradeBatch(p.Label) == 1)
+                    _firstBatchStoppedSides.Add(p.TradeType);
                 _persistence.Record("stop loss", p.Label);
-                if (_stopLossClosures == 2 && _openedTrades < 4) CloseTriggers();
+                if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
             }
         }
 
@@ -114,13 +134,72 @@ namespace cAlgo.Robots
         private bool CanTrigger(TradeType side)
         {
             if (_entriesStopped || _openedTrades >= 4 || OpenRealTrades() >= 2) return false;
-            bool sideOpenOrTriggered = _robot.Positions.Any(p => Owned(p.Label) && p.TradeType == side);
-            if (sideOpenOrTriggered) return false;
-            // Batch 1 starts with both directions. Batch 2 begins only after both initial trades hit SL.
-            return _openedTrades < 2 || _stopLossClosures >= 2;
+            bool realPositionOnSide = _robot.Positions.Any(p => Owned(p.Label) && Segment(p.Label) == "trade" && p.TradeType == side);
+            return !realPositionOnSide && EligibleBatch(side) != 0;
         }
-        private int OpenRealTrades() => _robot.Positions.Count(p => Owned(p.Label) && Segment(p.Label) == "trade" && p.EntryTime.Date == _robot.Server.Time.Date);
-        private static string Segment(string label) => label.Split('-')[1];
+
+        private int EligibleBatch(TradeType side)
+        {
+            if (!_firstBatchSides.Contains(side)) return 1;
+            if (_firstBatchSides.Count == 2 && _firstBatchStoppedSides.Count == 2 && !_secondBatchSides.Contains(side)) return 2;
+            return 0;
+        }
+
+        private bool BatchOneCompleteAndStopped() =>
+            _firstBatchSides.Count == 2 && _firstBatchStoppedSides.Count == 2;
+
+        private HashSet<TradeType> BatchSides(int batch) => batch == 1 ? _firstBatchSides : _secondBatchSides;
+
+        private int OpenRealTrades() => _robot.Positions.Count(p => Owned(p.Label) && Segment(p.Label) == "trade");
+
+        private void RestoreOpenTradeState()
+        {
+            foreach (var position in _robot.Positions.Where(p => Owned(p.Label)
+                         && Segment(p.Label) == "trade" && p.EntryTime.Date == _stateDate))
+            {
+                int batch = TradeBatch(position.Label);
+                if (batch < 1 || batch > 2) continue;
+                BatchSides(batch).Add(position.TradeType);
+                _openedTrades++;
+            }
+        }
+
+        private void EnsureCurrentDay()
+        {
+            DateTime today = _robot.Server.Time.Date;
+            if (_stateDate == today) return;
+
+            _stateDate = today;
+            _openedTrades = 0;
+            _entriesStopped = false;
+            _firstBatchSides.Clear();
+            _firstBatchStoppedSides.Clear();
+            _secondBatchSides.Clear();
+
+            foreach (var trigger in _robot.Positions
+                         .Where(p => Owned(p.Label) && Segment(p.Label) == "trigger" && p.EntryTime.Date < today)
+                         .ToArray())
+                _execution.Close(trigger);
+        }
+        private static string Segment(string label)
+        {
+            string[] parts = label.Split('-');
+            if (parts.Length > 1 && parts[1] == "trigger") return "trigger";
+            if (parts.Length > 1 && parts[1] == "trade") return "trade";
+            // Support real trade labels created by the previous version: "trade-1-XMR".
+            if (parts.Length > 1 && parts[0] == "trade") return "trade";
+            return parts.Length > 1 ? parts[1] : string.Empty;
+        }
+
+        private static int TradeBatch(string label)
+        {
+            string[] parts = label.Split('-');
+            if (parts.Length > 2 && parts[1] == "trade" && int.TryParse(parts[2], out int batch))
+                return batch;
+            if (parts.Length > 1 && parts[0] == "trade" && int.TryParse(parts[1], out int legacyNumber))
+                return legacyNumber <= 2 ? 1 : 2;
+            return 0;
+        }
         private static bool Owned(string label) => label.EndsWith("-" + RobotName, StringComparison.Ordinal);
         private double Pips(double a, double b) => Math.Abs(a - b) / _robot.Symbol.PipSize;
     }
