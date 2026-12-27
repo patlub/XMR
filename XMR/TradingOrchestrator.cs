@@ -112,9 +112,11 @@ namespace cAlgo.Robots
             else if (args.Reason == PositionCloseReason.StopLoss)
             {
                 if (TradeBatch(p.Label) == 1)
+                {
                     _firstBatchStoppedSides.Add(p.TradeType);
+                    if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
+                }
                 _persistence.Record("stop loss", p.Label);
-                if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
             }
         }
 
