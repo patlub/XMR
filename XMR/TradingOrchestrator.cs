@@ -42,7 +42,12 @@ namespace cAlgo.Robots
             _robot.Positions.Closed += PositionClosed;
             _monitoring.Report("started");
         }
-        public void Stop() { _robot.Positions.Closed -= PositionClosed; _monitoring.Report("stopped"); }
+        public void Stop()
+        {
+            CloseTriggers();
+            _robot.Positions.Closed -= PositionClosed;
+            _monitoring.Report("stopped");
+        }
 
         public void OnBar()
         {
