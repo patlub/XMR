@@ -66,14 +66,27 @@ namespace cAlgo.Robots
             var old = _robot.Positions.FirstOrDefault(p => IsThisRobotPosition(p)
                 && Segment(p.Label) == "trigger" && p.TradeType == side);
             if (!CanTrigger(side)) return;
-            if (old != null) _execution.Close(old);
             double length = Pips(low, high);
             double minimumEdgeDistance = _triggerTpMinimumPips * _robot.Symbol.PipSize;
             double target = side == TradeType.Buy
                 ? Math.Max(high + length * _robot.Symbol.PipSize, low + minimumEdgeDistance)
                 : Math.Min(low - length * _robot.Symbol.PipSize, high - minimumEdgeDistance);
             target += side == TradeType.Buy ? _robot.Symbol.PipSize : -_robot.Symbol.PipSize;
-            double tp = Math.Max(0.5, Pips(side == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid, target));
+            double entryQuote = side == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid;
+            double tp = Math.Max(0.5, Pips(entryQuote, target));
+            double proposedTakeProfit = entryQuote
+                + (side == TradeType.Buy ? 1 : -1) * tp * _robot.Symbol.PipSize;
+
+            if (old != null)
+            {
+                if (!old.TakeProfit.HasValue) return;
+                bool improvesTarget = side == TradeType.Buy
+                    ? proposedTakeProfit < old.TakeProfit.Value
+                    : proposedTakeProfit > old.TakeProfit.Value;
+                if (!improvesTarget) return;
+                if (!_execution.Close(old).IsSuccessful) return;
+            }
+
             double invalidation = side == TradeType.Buy ? low : high;
             var result = _execution.Market(side, _risk.TriggerVolume(), string.Format(CultureInfo.InvariantCulture,
                 "{0}-trigger-{1}-{2}", _counter++, length, invalidation), null, tp);

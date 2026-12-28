@@ -10,6 +10,6 @@ namespace cAlgo.Robots
 
         public TradeResult Market(TradeType side, double volume, string label, double? stop = null, double? target = null)
             => _robot.ExecuteMarketOrder(side, _robot.SymbolName, volume, label + "-" + _robotName, stop, target);
-        public void Close(Position position) => _robot.ClosePosition(position);
+        public TradeResult Close(Position position) => _robot.ClosePosition(position);
     }
 }
