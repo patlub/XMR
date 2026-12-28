@@ -108,7 +108,9 @@ namespace cAlgo.Robots
                 string[] triggerLabel = p.Label.Split('-');
                 double stopLevel = double.Parse(triggerLabel[3], CultureInfo.InvariantCulture);
                 double entryPrice = p.TradeType == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid;
-                double stop = Pips(entryPrice, stopLevel) + 1;
+                double stopDistance = Pips(entryPrice, stopLevel);
+                double stopBuffer = Math.Max(stopDistance * 0.1, 1.5);
+                double stop = stopDistance + stopBuffer;
                 if (stop <= 0) return;
                 double riskReward = batch == 1 ? _firstBatchRR : _secondBatchRR;
                 var result = _execution.Market(p.TradeType, _risk.PositionVolume(stop),
