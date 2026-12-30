@@ -11,6 +11,7 @@ namespace cAlgo.Robots
         private const string RobotName = "XMR";
         private readonly Robot _robot;
         private readonly double _accountSize, _firstBatchRR, _secondBatchRR;
+        private readonly double _tradeStopBufferMinPips, _triggerTpExtensionMinPips;
         private readonly TimeSpan _startTime;
         private readonly StrategyEngine _strategy;
         private readonly RiskManagementEngine _risk;
@@ -24,9 +25,11 @@ namespace cAlgo.Robots
         private readonly HashSet<TradeType> _firstBatchStoppedSides = new HashSet<TradeType>();
         private readonly HashSet<TradeType> _secondBatchSides = new HashSet<TradeType>();
 
-        public TradingOrchestrator(Robot robot, double accountSize, double risk, double firstBatchRR, double secondBatchRR, TimeSpan startTime)
+        public TradingOrchestrator(Robot robot, double accountSize, double risk, double firstBatchRR, double secondBatchRR,
+            double tradeStopBufferMinPips, double triggerTpExtensionMinPips, TimeSpan startTime)
         {
             _robot = robot; _accountSize = accountSize; _firstBatchRR = firstBatchRR; _secondBatchRR = secondBatchRR;
+            _tradeStopBufferMinPips = tradeStopBufferMinPips; _triggerTpExtensionMinPips = triggerTpExtensionMinPips;
             _startTime = startTime;
             _strategy = new StrategyEngine(robot);
             _risk = new RiskManagementEngine(robot.Symbol, accountSize, risk);
@@ -67,7 +70,7 @@ namespace cAlgo.Robots
                 && Segment(p.Label) == "trigger" && p.TradeType == side);
             if (!CanTrigger(side)) return;
             double length = Pips(low, high);
-            double extension = Math.Max(length * 0.25, 1.5) * _robot.Symbol.PipSize;
+            double extension = Math.Max(length * 0.25, _triggerTpExtensionMinPips) * _robot.Symbol.PipSize;
             double target = side == TradeType.Buy
                 ? high + extension
                 : low - extension;
@@ -108,7 +111,7 @@ namespace cAlgo.Robots
                 double stopLevel = double.Parse(triggerLabel[3], CultureInfo.InvariantCulture);
                 double entryPrice = p.TradeType == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid;
                 double stopDistance = Pips(entryPrice, stopLevel);
-                double stopBuffer = Math.Max(stopDistance * 0.1, 1.5);
+                double stopBuffer = Math.Max(stopDistance * 0.1, _tradeStopBufferMinPips);
                 double stop = stopDistance + stopBuffer;
                 if (stop <= 0) return;
                 double riskReward = batch == 1 ? _firstBatchRR : _secondBatchRR;
