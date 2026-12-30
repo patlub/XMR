@@ -1,3 +1,4 @@
+using System;
 using cAlgo.API;
 
 namespace cAlgo.Robots
@@ -13,14 +14,14 @@ namespace cAlgo.Robots
         [Parameter("Second Batch RR", DefaultValue = 6, MinValue = 0.01)] public double SecondBatchRR { get; set; }
         [Parameter("Trade SL Buffer Min (pips)", DefaultValue = 1.5, MinValue = 0.1, Group = "Risk")] public double TradeStopBufferMinPips { get; set; }
         [Parameter("Trigger TP Extension Min (pips)", DefaultValue = 1.5, MinValue = 0.1, Group = "Trigger")] public double TriggerTpExtensionMinPips { get; set; }
-        [Parameter("Start hour", DefaultValue = 9, MaxValue = 23, MinValue = 0)] public int StartHour { get; set; }
-        [Parameter("Start minute", DefaultValue = 15, MaxValue = 59, MinValue = 0)] public int StartMinute { get; set; }
+        [Parameter("Start time", MinValue = "00:00:00", MaxValue = "23:59:59", DefaultValue = "09:15:00")]
+        public TimeSpan StartTime { get; set; }
 
         protected override void OnStart()
         {
             _orchestrator = new TradingOrchestrator(this, AccountSize, PercentRisk, FirstBatchRR, SecondBatchRR,
                 TradeStopBufferMinPips, TriggerTpExtensionMinPips,
-                new System.TimeSpan(StartHour, StartMinute, 0));
+                StartTime);
             _orchestrator.Start();
         }
 
