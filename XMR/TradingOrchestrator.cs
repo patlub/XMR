@@ -10,7 +10,7 @@ namespace cAlgo.Robots
     {
         private const string RobotName = "XMR";
         private readonly Robot _robot;
-        private readonly double _accountSize, _firstBatchRR, _secondBatchRR, _triggerTpMinimumPips;
+        private readonly double _accountSize, _firstBatchRR, _secondBatchRR;
         private readonly TimeSpan _startTime;
         private readonly StrategyEngine _strategy;
         private readonly RiskManagementEngine _risk;
@@ -24,10 +24,10 @@ namespace cAlgo.Robots
         private readonly HashSet<TradeType> _firstBatchStoppedSides = new HashSet<TradeType>();
         private readonly HashSet<TradeType> _secondBatchSides = new HashSet<TradeType>();
 
-        public TradingOrchestrator(Robot robot, double accountSize, double risk, double firstBatchRR, double secondBatchRR, double triggerTpMinimumPips, TimeSpan startTime)
+        public TradingOrchestrator(Robot robot, double accountSize, double risk, double firstBatchRR, double secondBatchRR, TimeSpan startTime)
         {
             _robot = robot; _accountSize = accountSize; _firstBatchRR = firstBatchRR; _secondBatchRR = secondBatchRR;
-            _triggerTpMinimumPips = triggerTpMinimumPips; _startTime = startTime;
+            _startTime = startTime;
             _strategy = new StrategyEngine(robot);
             _risk = new RiskManagementEngine(robot.Symbol, accountSize, risk);
             _execution = new ExecutionEngine(robot, RobotName);
@@ -67,11 +67,10 @@ namespace cAlgo.Robots
                 && Segment(p.Label) == "trigger" && p.TradeType == side);
             if (!CanTrigger(side)) return;
             double length = Pips(low, high);
-            double minimumEdgeDistance = _triggerTpMinimumPips * _robot.Symbol.PipSize;
+            double extension = Math.Max(length * 0.25, 1.5) * _robot.Symbol.PipSize;
             double target = side == TradeType.Buy
-                ? Math.Max(high + length * _robot.Symbol.PipSize, low + minimumEdgeDistance)
-                : Math.Min(low - length * _robot.Symbol.PipSize, high - minimumEdgeDistance);
-            target += side == TradeType.Buy ? _robot.Symbol.PipSize : -_robot.Symbol.PipSize;
+                ? high + extension
+                : low - extension;
             double entryQuote = side == TradeType.Buy ? _robot.Symbol.Ask : _robot.Symbol.Bid;
             double tp = Math.Max(0.5, Pips(entryQuote, target));
             double proposedTakeProfit = entryQuote
