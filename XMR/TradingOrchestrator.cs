@@ -9,6 +9,7 @@ namespace cAlgo.Robots
     internal sealed class TradingOrchestrator
     {
         private const string RobotName = "XMR";
+        private const double HistoricalPriceTolerancePips = 1.0;
         private readonly Robot _robot;
         private readonly double _accountSize, _firstBatchRR, _secondBatchRR;
         private readonly double _tradeStopBufferMinPips, _triggerTpExtensionMinPips;
@@ -41,7 +42,7 @@ namespace cAlgo.Robots
         public void Start()
         {
             EnsureCurrentDay();
-            RestoreOpenTradeState();
+            RebuildTodayStateFromHistory();
             _robot.Positions.Closed += PositionClosed;
             _monitoring.Report("started");
         }
@@ -115,8 +116,11 @@ namespace cAlgo.Robots
                 double stop = stopDistance + stopBuffer;
                 if (stop <= 0) return;
                 double riskReward = batch == 1 ? _firstBatchRR : _secondBatchRR;
+                double target = stop * riskReward;
+                string tradeLabel = string.Format(CultureInfo.InvariantCulture,
+                    "{0}-trade-{1}-{2}-{3}-{4}", _counter++, batch, p.TradeType, Fmt(stop), Fmt(target));
                 var result = _execution.Market(p.TradeType, _risk.PositionVolume(stop),
-                    _counter++ + "-trade-" + batch + "-" + p.TradeType, stop, stop * riskReward);
+                    tradeLabel, stop, target);
                 if (result.IsSuccessful)
                 {
                     _openedTrades++;
@@ -140,6 +144,10 @@ namespace cAlgo.Robots
                     if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
                 }
                 _persistence.Record("stop loss", p.Label);
+            }
+            else
+            {
+                PauseAfterUnclassifiedClose(p.Label);
             }
         }
 
@@ -178,16 +186,99 @@ namespace cAlgo.Robots
 
         private int OpenRealTrades() => _robot.Positions.Count(p => IsThisRobotPosition(p) && Segment(p.Label) == "trade");
 
-        private void RestoreOpenTradeState()
+        private void RebuildTodayStateFromHistory()
         {
+            var seenPositionIds = new HashSet<int>();
+            var openPositionIds = _robot.Positions
+                .Where(p => IsThisRobotPosition(p) && Segment(p.Label) == "trade" && p.EntryTime.Date == _stateDate)
+                .Select(p => p.Id)
+                .ToHashSet();
+
+            var historyGroups = _robot.History
+                .Where(t => t.SymbolName == _robot.SymbolName && Owned(t.Label)
+                    && Segment(t.Label) == "trade" && t.EntryTime.Date == _stateDate)
+                .GroupBy(t => t.PositionId);
+
+            foreach (var group in historyGroups)
+            {
+                int positionId = group.Key;
+                var records = group.OrderBy(t => t.ClosingTime).ToArray();
+                var trade = records[records.Length - 1];
+                if (!seenPositionIds.Add(positionId)) continue;
+                if (!AddRecoveredTrade(trade.Label, trade.TradeType)) continue;
+
+                // Partial closes produce multiple history records; an open position has no final outcome yet.
+                if (openPositionIds.Contains(positionId)) continue;
+
+                var outcome = InferCloseReason(trade);
+                if (outcome == PositionCloseReason.TakeProfit)
+                {
+                    _entriesStopped = true;
+                }
+                else if (outcome == PositionCloseReason.StopLoss && TradeBatch(trade.Label) == 1)
+                {
+                    _firstBatchStoppedSides.Add(trade.TradeType);
+                }
+                else if (outcome == null)
+                {
+                    PauseAfterUnclassifiedClose(trade.Label);
+                }
+            }
+
             foreach (var position in _robot.Positions.Where(p => IsThisRobotPosition(p)
                          && Segment(p.Label) == "trade" && p.EntryTime.Date == _stateDate))
             {
-                int batch = TradeBatch(position.Label);
-                if (batch < 1 || batch > 2) continue;
-                BatchSides(batch).Add(position.TradeType);
-                _openedTrades++;
+                if (seenPositionIds.Add(position.Id))
+                    AddRecoveredTrade(position.Label, position.TradeType);
             }
+
+            if (_entriesStopped || (BatchOneCompleteAndStopped() && _openedTrades < 4))
+                CloseTriggers();
+        }
+
+        private bool AddRecoveredTrade(string label, TradeType side)
+        {
+            int batch = TradeBatch(label);
+            if (batch < 1 || batch > 2) return false;
+
+            _openedTrades++;
+            BatchSides(batch).Add(side);
+            return true;
+        }
+
+        private PositionCloseReason? InferCloseReason(HistoricalTrade trade)
+        {
+            string[] parts = trade.Label.Split('-');
+            if (parts.Length < 7
+                || !double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out double stopPips)
+                || !double.TryParse(parts[5], NumberStyles.Float, CultureInfo.InvariantCulture, out double targetPips)
+                || stopPips <= 0 || targetPips <= 0)
+                return null;
+
+            double stopPrice = trade.TradeType == TradeType.Buy
+                ? trade.EntryPrice - stopPips * _robot.Symbol.PipSize
+                : trade.EntryPrice + stopPips * _robot.Symbol.PipSize;
+            double targetPrice = trade.TradeType == TradeType.Buy
+                ? trade.EntryPrice + targetPips * _robot.Symbol.PipSize
+                : trade.EntryPrice - targetPips * _robot.Symbol.PipSize;
+            double tolerance = HistoricalPriceTolerancePips * _robot.Symbol.PipSize;
+
+            bool stopped = trade.TradeType == TradeType.Buy
+                ? trade.ClosingPrice <= stopPrice + tolerance
+                : trade.ClosingPrice >= stopPrice - tolerance;
+            bool tookProfit = trade.TradeType == TradeType.Buy
+                ? trade.ClosingPrice >= targetPrice - tolerance
+                : trade.ClosingPrice <= targetPrice + tolerance;
+
+            if (stopped == tookProfit) return null;
+            return stopped ? PositionCloseReason.StopLoss : PositionCloseReason.TakeProfit;
+        }
+
+        private void PauseAfterUnclassifiedClose(string label)
+        {
+            _entriesStopped = true;
+            CloseTriggers();
+            _monitoring.Report("unclassified trade close; entries paused for today: " + label);
         }
 
         private void EnsureCurrentDay()
@@ -220,6 +311,7 @@ namespace cAlgo.Robots
                 return batch;
             return 0;
         }
+        private string Fmt(double value) => value.ToString(CultureInfo.InvariantCulture);
         private bool IsThisRobotPosition(Position position) =>
             position.SymbolName == _robot.SymbolName && Owned(position.Label);
 
