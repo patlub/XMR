@@ -164,8 +164,11 @@ namespace cAlgo.Robots
         private bool CanTrigger(TradeType side)
         {
             if (!TradingRules.CanOpenTrade(_entriesStopped, _openedTrades, OpenRealTrades())) return false;
-            bool realPositionOnSide = _robot.Positions.Any(p => IsThisRobotPosition(p)
-                && TryGetLabel(p.Label, out var label) && label!.Segment == TradeSegment.Trade && p.TradeType == side);
+            var openTrades = _robot.Positions
+                .Where(p => IsThisRobotPosition(p) && TryGetLabel(p.Label, out var label)
+                    && label!.Segment == TradeSegment.Trade)
+                .Select(p => new OpenTrade(ToTradeSide(p.TradeType), p.EntryTime));
+            bool realPositionOnSide = TradingRules.HasOpenTradeOnSideToday(openTrades, ToTradeSide(side), _stateDate);
             return !realPositionOnSide && EligibleBatch(side) != 0;
         }
 
