@@ -124,27 +124,24 @@ namespace cAlgo.Robots
             }
             if (tradeLabel.Segment != TradeSegment.Trade) return;
             var outcome = ToTradeOutcome(args.Reason);
-            if (TradingRules.ShouldStopEntriesForDay(outcome))
+            switch (outcome)
             {
-                if (outcome == TradeOutcome.TakeProfit)
-                {
+                case TradeOutcome.TakeProfit:
                     _entriesStopped = true;
                     CloseTriggers();
                     _monitoring.Report("take profit reached; entries stopped for today");
-                }
-                else
-                {
+                    break;
+                case TradeOutcome.StopLoss:
+                    if (tradeLabel.Batch == 1)
+                    {
+                        _firstBatchStoppedSides.Add(p.TradeType);
+                        if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
+                    }
+                    _persistence.Record("stop loss", p.Label);
+                    break;
+                default:
                     PauseAfterUnclassifiedClose(p.Label);
-                }
-            }
-            else
-            {
-                if (tradeLabel.Batch == 1)
-                {
-                    _firstBatchStoppedSides.Add(p.TradeType);
-                    if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
-                }
-                _persistence.Record("stop loss", p.Label);
+                    break;
             }
         }
 

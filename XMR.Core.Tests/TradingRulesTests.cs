@@ -32,7 +32,7 @@ public class TradingRulesTests
     [InlineData(TradeSide.Buy, 1.11, 1.10, false)]
     [InlineData(TradeSide.Sell, 1.11, 1.10, true)]
     [InlineData(TradeSide.Sell, 1.09, 1.10, false)]
-    public void TriggerReplacement_OnlyMovesTargetFurtherInFavorableDirection(
+    public void TriggerReplacement_ReplacesOnlyWhenNewTargetIsCloser(
         TradeSide side, double proposed, double current, bool expected)
     {
         Assert.Equal(expected, TradingRules.ShouldReplaceTrigger(side, proposed, current));
@@ -41,6 +41,12 @@ public class TradingRulesTests
     [Fact]
     public void TriggerReplacement_RequiresAnExistingTakeProfit() =>
         Assert.False(TradingRules.ShouldReplaceTrigger(TradeSide.Buy, 1.0, null));
+
+    [Theory]
+    [InlineData(TradeSide.Buy, 1.1)]
+    [InlineData(TradeSide.Sell, 1.1)]
+    public void TriggerReplacement_DoesNotReplaceForEqualTarget(TradeSide side, double target) =>
+        Assert.False(TradingRules.ShouldReplaceTrigger(side, target, target));
 
     [Theory]
     [InlineData(TradeOutcome.TakeProfit, true)]

@@ -81,13 +81,14 @@ public static class HistoryRecovery
 
             var outcome = TradingRules.InferCloseOutcome(trade.Side, trade.EntryPrice, trade.ClosingPrice,
                 label.StopPips!.Value, label.TargetPips!.Value, pipSize, tolerancePips);
-            if (outcome == TradeOutcome.TakeProfit) state.EntriesStopped = true;
-            else if (outcome == TradeOutcome.StopLoss && label.Batch == 1) state.FirstBatchStoppedSides.Add(trade.Side);
-            else if (outcome == TradeOutcome.Unclassified)
+            if (TradingRules.ShouldStopEntriesForDay(outcome))
             {
                 state.EntriesStopped = true;
-                state.UnclassifiedLabels.Add(trade.Label);
+                if (outcome == TradeOutcome.Unclassified)
+                    state.UnclassifiedLabels.Add(trade.Label);
             }
+            else if (label.Batch == 1)
+                state.FirstBatchStoppedSides.Add(trade.Side);
         }
         return state;
     }
