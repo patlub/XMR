@@ -14,6 +14,9 @@ public static class TradingRules
     public static bool HasOpenTradeOnSideToday(IEnumerable<OpenTrade> openTrades, TradeSide side, DateTime today) =>
         openTrades.Any(trade => trade.Side == side && trade.EntryTime.Date == today.Date);
 
+    public static int CountOpenTradesToday(IEnumerable<OpenTrade> openTrades, DateTime today) =>
+        openTrades.Count(trade => trade.EntryTime.Date == today.Date);
+
     public static bool CanPromoteTrigger(TradeOutcome closeOutcome, bool entriesStopped, int openedTrades, int openTrades) =>
         closeOutcome == TradeOutcome.TakeProfit && CanOpenTrade(entriesStopped, openedTrades, openTrades);
 

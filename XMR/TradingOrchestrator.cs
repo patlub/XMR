@@ -101,7 +101,7 @@ namespace cAlgo.Robots
             if (tradeLabel!.Segment == TradeSegment.Trigger)
             {
                 if (!TradingRules.CanPromoteTrigger(ToTradeOutcome(args.Reason), _entriesStopped,
-                        _openedTrades, OpenRealTrades())) return;
+                        _openedTrades, OpenRealTradesToday())) return;
                 int batch = EligibleBatch(p.TradeType);
                 if (batch == 0) return;
                 double stopLevel = tradeLabel.InvalidationPrice!.Value;
@@ -163,7 +163,7 @@ namespace cAlgo.Robots
         }
         private bool CanTrigger(TradeType side)
         {
-            if (!TradingRules.CanOpenTrade(_entriesStopped, _openedTrades, OpenRealTrades())) return false;
+            if (!TradingRules.CanOpenTrade(_entriesStopped, _openedTrades, OpenRealTradesToday())) return false;
             var openTrades = _robot.Positions
                 .Where(p => IsThisRobotPosition(p) && TryGetLabel(p.Label, out var label)
                     && label!.Segment == TradeSegment.Trade)
@@ -183,8 +183,12 @@ namespace cAlgo.Robots
 
         private HashSet<TradeType> BatchSides(int batch) => batch == 1 ? _firstBatchSides : _secondBatchSides;
 
-        private int OpenRealTrades() => _robot.Positions.Count(p => IsThisRobotPosition(p)
-            && TryGetLabel(p.Label, out var label) && label!.Segment == TradeSegment.Trade);
+        private int OpenRealTradesToday() => TradingRules.CountOpenTradesToday(
+            _robot.Positions
+                .Where(p => IsThisRobotPosition(p) && TryGetLabel(p.Label, out var label)
+                    && label!.Segment == TradeSegment.Trade)
+                .Select(p => new OpenTrade(ToTradeSide(p.TradeType), p.EntryTime)),
+            _stateDate);
 
         private void RebuildTodayStateFromHistory()
         {

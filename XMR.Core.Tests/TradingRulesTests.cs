@@ -7,6 +7,7 @@ public class TradingRulesTests
 {
     [Theory]
     [InlineData(false, 3, 1, true)]
+    [InlineData(false, 3, 2, false)]
     [InlineData(false, 4, 0, false)]
     [InlineData(false, 2, 2, false)]
     [InlineData(true, 0, 0, false)]
@@ -25,6 +26,23 @@ public class TradingRulesTests
         Assert.True(TradingRules.HasOpenTradeOnSideToday(
             new[] { yesterdaySell, new OpenTrade(TradeSide.Sell, today) }, TradeSide.Sell, today));
         Assert.False(TradingRules.HasOpenTradeOnSideToday(new[] { yesterdaySell }, TradeSide.Buy, today));
+    }
+
+    [Fact]
+    public void OpenTradeCap_CountsOnlyPositionsOpenedToday()
+    {
+        var yesterday = new DateTime(2026, 12, 30, 22, 0, 0);
+        var today = new DateTime(2026, 12, 31, 9, 15, 0);
+        var positions = new[]
+        {
+            new OpenTrade(TradeSide.Buy, yesterday),
+            new OpenTrade(TradeSide.Sell, yesterday),
+            new OpenTrade(TradeSide.Buy, today),
+            new OpenTrade(TradeSide.Sell, today)
+        };
+
+        Assert.Equal(2, TradingRules.CountOpenTradesToday(positions, today));
+        Assert.False(TradingRules.CanOpenTrade(false, 2, TradingRules.CountOpenTradesToday(positions, today)));
     }
 
     [Theory]
