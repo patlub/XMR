@@ -5,6 +5,56 @@ namespace XMR.Core.Tests;
 
 public class TradingRulesTests
 {
+    [Theory]
+    [InlineData(false, 3, 1, true)]
+    [InlineData(false, 4, 0, false)]
+    [InlineData(false, 2, 2, false)]
+    [InlineData(true, 0, 0, false)]
+    public void CanOpenTrade_EnforcesDailyAndConcurrentCaps(bool stopped, int opened, int open, bool expected)
+    {
+        Assert.Equal(expected, TradingRules.CanOpenTrade(stopped, opened, open));
+    }
+
+    [Theory]
+    [InlineData(TradeOutcome.TakeProfit, false, 3, 1, true)]
+    [InlineData(TradeOutcome.StopLoss, false, 3, 1, false)]
+    [InlineData(TradeOutcome.TakeProfit, true, 0, 0, false)]
+    [InlineData(TradeOutcome.TakeProfit, false, 4, 0, false)]
+    [InlineData(TradeOutcome.TakeProfit, false, 1, 2, false)]
+    public void CanPromoteTrigger_RequiresTakeProfitAndAvailableCapacity(
+        TradeOutcome outcome, bool stopped, int opened, int open, bool expected)
+    {
+        Assert.Equal(expected, TradingRules.CanPromoteTrigger(outcome, stopped, opened, open));
+    }
+
+    [Theory]
+    [InlineData(TradeSide.Buy, 1.09, 1.10, true)]
+    [InlineData(TradeSide.Buy, 1.11, 1.10, false)]
+    [InlineData(TradeSide.Sell, 1.11, 1.10, true)]
+    [InlineData(TradeSide.Sell, 1.09, 1.10, false)]
+    public void TriggerReplacement_ReplacesOnlyWhenNewTargetIsCloser(
+        TradeSide side, double proposed, double current, bool expected)
+    {
+        Assert.Equal(expected, TradingRules.ShouldReplaceTrigger(side, proposed, current));
+    }
+
+    [Fact]
+    public void TriggerReplacement_RequiresAnExistingTakeProfit() =>
+        Assert.False(TradingRules.ShouldReplaceTrigger(TradeSide.Buy, 1.0, null));
+
+    [Theory]
+    [InlineData(TradeSide.Buy, 1.1)]
+    [InlineData(TradeSide.Sell, 1.1)]
+    public void TriggerReplacement_DoesNotReplaceForEqualTarget(TradeSide side, double target) =>
+        Assert.False(TradingRules.ShouldReplaceTrigger(side, target, target));
+
+    [Theory]
+    [InlineData(TradeOutcome.TakeProfit, true)]
+    [InlineData(TradeOutcome.StopLoss, false)]
+    [InlineData(TradeOutcome.Unclassified, true)]
+    public void DayStopRule_StopsAfterProfitAndUnclassifiedClose(TradeOutcome outcome, bool expected) =>
+        Assert.Equal(expected, TradingRules.ShouldStopEntriesForDay(outcome));
+
     [Fact]
     public void BatchEligibility_AdvancesOnlyAfterBothFirstBatchSidesStopped()
     {
@@ -80,4 +130,5 @@ public class TradingRulesTests
         Assert.False(TradeLabel.TryParse("8-trade-bad-label-XMR", out _));
     }
 }
+
 

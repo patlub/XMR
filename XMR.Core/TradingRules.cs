@@ -4,6 +4,25 @@ public enum TradeOutcome { TakeProfit, StopLoss, Unclassified }
 
 public static class TradingRules
 {
+    public const int MaxTradesPerDay = 4;
+    public const int MaxOpenTrades = 2;
+
+    public static bool CanOpenTrade(bool entriesStopped, int openedTrades, int openTrades) =>
+        !entriesStopped && openedTrades < MaxTradesPerDay && openTrades < MaxOpenTrades;
+
+    public static bool CanPromoteTrigger(TradeOutcome closeOutcome, bool entriesStopped, int openedTrades, int openTrades) =>
+        closeOutcome == TradeOutcome.TakeProfit && CanOpenTrade(entriesStopped, openedTrades, openTrades);
+
+    public static bool ShouldReplaceTrigger(TradeSide side, double proposedTakeProfit, double? existingTakeProfit)
+    {
+        if (!existingTakeProfit.HasValue) return false;
+        return side == TradeSide.Buy
+            ? proposedTakeProfit < existingTakeProfit.Value
+            : proposedTakeProfit > existingTakeProfit.Value;
+    }
+
+    public static bool ShouldStopEntriesForDay(TradeOutcome closeOutcome) => closeOutcome != TradeOutcome.StopLoss;
+
     public static int EligibleBatch(TradeSide side, ISet<TradeSide> firstBatchSides,
         ISet<TradeSide> firstBatchStoppedSides, ISet<TradeSide> secondBatchSides)
     {
@@ -62,15 +81,17 @@ public static class HistoryRecovery
 
             var outcome = TradingRules.InferCloseOutcome(trade.Side, trade.EntryPrice, trade.ClosingPrice,
                 label.StopPips!.Value, label.TargetPips!.Value, pipSize, tolerancePips);
-            if (outcome == TradeOutcome.TakeProfit) state.EntriesStopped = true;
-            else if (outcome == TradeOutcome.StopLoss && label.Batch == 1) state.FirstBatchStoppedSides.Add(trade.Side);
-            else if (outcome == TradeOutcome.Unclassified)
+            if (TradingRules.ShouldStopEntriesForDay(outcome))
             {
                 state.EntriesStopped = true;
-                state.UnclassifiedLabels.Add(trade.Label);
+                if (outcome == TradeOutcome.Unclassified)
+                    state.UnclassifiedLabels.Add(trade.Label);
             }
+            else if (label.Batch == 1)
+                state.FirstBatchStoppedSides.Add(trade.Side);
         }
         return state;
     }
 }
+
 
