@@ -80,11 +80,7 @@ namespace cAlgo.Robots
 
             if (old != null)
             {
-                if (!old.TakeProfit.HasValue) return;
-                bool improvesTarget = side == TradeType.Buy
-                    ? proposedTakeProfit < old.TakeProfit.Value
-                    : proposedTakeProfit > old.TakeProfit.Value;
-                if (!improvesTarget) return;
+                if (!TradingRules.ShouldReplaceTrigger(ToTradeSide(side), proposedTakeProfit, old.TakeProfit)) return;
                 if (!_execution.Close(old).IsSuccessful) return;
             }
 
@@ -104,7 +100,8 @@ namespace cAlgo.Robots
             if (!TryGetLabel(p.Label, out var tradeLabel)) return;
             if (tradeLabel!.Segment == TradeSegment.Trigger)
             {
-                if (args.Reason != PositionCloseReason.TakeProfit || _entriesStopped || _openedTrades >= 4 || OpenRealTrades() >= 2) return;
+                if (!TradingRules.CanPromoteTrigger(ToTradeOutcome(args.Reason), _entriesStopped,
+                        _openedTrades, OpenRealTrades())) return;
                 int batch = EligibleBatch(p.TradeType);
                 if (batch == 0) return;
                 double stopLevel = tradeLabel.InvalidationPrice!.Value;
@@ -126,13 +123,21 @@ namespace cAlgo.Robots
                 return;
             }
             if (tradeLabel.Segment != TradeSegment.Trade) return;
-            if (args.Reason == PositionCloseReason.TakeProfit)
+            var outcome = ToTradeOutcome(args.Reason);
+            if (TradingRules.ShouldStopEntriesForDay(outcome))
             {
-                _entriesStopped = true;
-                CloseTriggers();
-                _monitoring.Report("take profit reached; entries stopped for today");
+                if (outcome == TradeOutcome.TakeProfit)
+                {
+                    _entriesStopped = true;
+                    CloseTriggers();
+                    _monitoring.Report("take profit reached; entries stopped for today");
+                }
+                else
+                {
+                    PauseAfterUnclassifiedClose(p.Label);
+                }
             }
-            else if (args.Reason == PositionCloseReason.StopLoss)
+            else
             {
                 if (tradeLabel.Batch == 1)
                 {
@@ -140,10 +145,6 @@ namespace cAlgo.Robots
                     if (BatchOneCompleteAndStopped() && _openedTrades < 4) CloseTriggers();
                 }
                 _persistence.Record("stop loss", p.Label);
-            }
-            else
-            {
-                PauseAfterUnclassifiedClose(p.Label);
             }
         }
 
@@ -165,7 +166,7 @@ namespace cAlgo.Robots
         }
         private bool CanTrigger(TradeType side)
         {
-            if (_entriesStopped || _openedTrades >= 4 || OpenRealTrades() >= 2) return false;
+            if (!TradingRules.CanOpenTrade(_entriesStopped, _openedTrades, OpenRealTrades())) return false;
             bool realPositionOnSide = _robot.Positions.Any(p => IsThisRobotPosition(p)
                 && TryGetLabel(p.Label, out var label) && label!.Segment == TradeSegment.Trade && p.TradeType == side);
             return !realPositionOnSide && EligibleBatch(side) != 0;
@@ -261,9 +262,13 @@ namespace cAlgo.Robots
         private static bool TryGetLabel(string label, out TradeLabel parsed) => TradeLabel.TryParse(label, out parsed);
         private static TradeSide ToTradeSide(TradeType side) => side == TradeType.Buy ? TradeSide.Buy : TradeSide.Sell;
         private static TradeType ToTradeType(TradeSide side) => side == TradeSide.Buy ? TradeType.Buy : TradeType.Sell;
+        private static TradeOutcome ToTradeOutcome(PositionCloseReason reason) => reason == PositionCloseReason.TakeProfit
+            ? TradeOutcome.TakeProfit
+            : reason == PositionCloseReason.StopLoss ? TradeOutcome.StopLoss : TradeOutcome.Unclassified;
         private static HashSet<TradeSide> ConvertSides(IEnumerable<TradeType> sides) =>
             sides.Select(ToTradeSide).ToHashSet();
         private double Pips(double a, double b) => Math.Abs(a - b) / _robot.Symbol.PipSize;
     }
 }
+
 

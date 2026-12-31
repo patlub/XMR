@@ -4,6 +4,25 @@ public enum TradeOutcome { TakeProfit, StopLoss, Unclassified }
 
 public static class TradingRules
 {
+    public const int MaxTradesPerDay = 4;
+    public const int MaxOpenTrades = 2;
+
+    public static bool CanOpenTrade(bool entriesStopped, int openedTrades, int openTrades) =>
+        !entriesStopped && openedTrades < MaxTradesPerDay && openTrades < MaxOpenTrades;
+
+    public static bool CanPromoteTrigger(TradeOutcome closeOutcome, bool entriesStopped, int openedTrades, int openTrades) =>
+        closeOutcome == TradeOutcome.TakeProfit && CanOpenTrade(entriesStopped, openedTrades, openTrades);
+
+    public static bool ShouldReplaceTrigger(TradeSide side, double proposedTakeProfit, double? existingTakeProfit)
+    {
+        if (!existingTakeProfit.HasValue) return false;
+        return side == TradeSide.Buy
+            ? proposedTakeProfit < existingTakeProfit.Value
+            : proposedTakeProfit > existingTakeProfit.Value;
+    }
+
+    public static bool ShouldStopEntriesForDay(TradeOutcome closeOutcome) => closeOutcome != TradeOutcome.StopLoss;
+
     public static int EligibleBatch(TradeSide side, ISet<TradeSide> firstBatchSides,
         ISet<TradeSide> firstBatchStoppedSides, ISet<TradeSide> secondBatchSides)
     {
@@ -73,4 +92,5 @@ public static class HistoryRecovery
         return state;
     }
 }
+
 
