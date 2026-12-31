@@ -2,3 +2,8 @@
 XMR/obj/
 XMR/bin/
 XMR.sln.DotSettings.user
+XMR.Core.Tests/bin/
+XMR.Core.Tests/obj/
+XMR.Core/bin/
+XMR.Core/obj/
+
