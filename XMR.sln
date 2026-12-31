@@ -5,6 +5,10 @@ VisualStudioVersion = 16.0.30011.22
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "XMR", "XMR\XMR.csproj", "{07dedaf6-bf33-4319-898d-dd731361c3eb}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "XMR.Core", "XMR.Core\XMR.Core.csproj", "{4E101F12-37BD-49E5-AE8C-B2DCE891F6CF}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "XMR.Core.Tests", "XMR.Core.Tests\XMR.Core.Tests.csproj", "{C5C7C235-9684-4FE4-8C7F-D4D70CF5611F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,8 +19,17 @@ Global
 		{07dedaf6-bf33-4319-898d-dd731361c3eb}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{07dedaf6-bf33-4319-898d-dd731361c3eb}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{07dedaf6-bf33-4319-898d-dd731361c3eb}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4E101F12-37BD-49E5-AE8C-B2DCE891F6CF}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4E101F12-37BD-49E5-AE8C-B2DCE891F6CF}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4E101F12-37BD-49E5-AE8C-B2DCE891F6CF}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4E101F12-37BD-49E5-AE8C-B2DCE891F6CF}.Release|Any CPU.Build.0 = Release|Any CPU
+		{C5C7C235-9684-4FE4-8C7F-D4D70CF5611F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{C5C7C235-9684-4FE4-8C7F-D4D70CF5611F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{C5C7C235-9684-4FE4-8C7F-D4D70CF5611F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{C5C7C235-9684-4FE4-8C7F-D4D70CF5611F}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 EndGlobal
+

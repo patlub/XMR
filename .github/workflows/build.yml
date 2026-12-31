@@ -17,3 +17,5 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet build XMR/XMR.csproj --configuration Release
+      - run: dotnet test XMR.Core.Tests/XMR.Core.Tests.csproj --configuration Release
+

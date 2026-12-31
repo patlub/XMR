@@ -5,5 +5,7 @@
 
   <ItemGroup>
     <PackageReference Include="cTrader.Automate" Version="*" />
+    <ProjectReference Include="..\XMR.Core\XMR.Core.csproj" />
   </ItemGroup>
 </Project>
+
