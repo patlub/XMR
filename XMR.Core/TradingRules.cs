@@ -1,6 +1,7 @@
 namespace XMR.Core;
 
 public enum TradeOutcome { TakeProfit, StopLoss, Unclassified }
+public sealed record OpenTrade(TradeSide Side, DateTime EntryTime);
 
 public static class TradingRules
 {
@@ -9,6 +10,9 @@ public static class TradingRules
 
     public static bool CanOpenTrade(bool entriesStopped, int openedTrades, int openTrades) =>
         !entriesStopped && openedTrades < MaxTradesPerDay && openTrades < MaxOpenTrades;
+
+    public static bool HasOpenTradeOnSideToday(IEnumerable<OpenTrade> openTrades, TradeSide side, DateTime today) =>
+        openTrades.Any(trade => trade.Side == side && trade.EntryTime.Date == today.Date);
 
     public static bool CanPromoteTrigger(TradeOutcome closeOutcome, bool entriesStopped, int openedTrades, int openTrades) =>
         closeOutcome == TradeOutcome.TakeProfit && CanOpenTrade(entriesStopped, openedTrades, openTrades);

@@ -15,6 +15,18 @@ public class TradingRulesTests
         Assert.Equal(expected, TradingRules.CanOpenTrade(stopped, opened, open));
     }
 
+    [Fact]
+    public void SameSidePositionFromYesterday_DoesNotBlockToday()
+    {
+        var yesterdaySell = new OpenTrade(TradeSide.Sell, new DateTime(2026, 12, 30, 22, 0, 0));
+        var today = new DateTime(2026, 12, 31, 9, 15, 0);
+
+        Assert.False(TradingRules.HasOpenTradeOnSideToday(new[] { yesterdaySell }, TradeSide.Sell, today));
+        Assert.True(TradingRules.HasOpenTradeOnSideToday(
+            new[] { yesterdaySell, new OpenTrade(TradeSide.Sell, today) }, TradeSide.Sell, today));
+        Assert.False(TradingRules.HasOpenTradeOnSideToday(new[] { yesterdaySell }, TradeSide.Buy, today));
+    }
+
     [Theory]
     [InlineData(TradeOutcome.TakeProfit, false, 3, 1, true)]
     [InlineData(TradeOutcome.StopLoss, false, 3, 1, false)]
