@@ -4,5 +4,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <!-- The source lives in the bot folder so cTrader compiles it as part of the bot. -->
+  <ItemGroup>
+    <Compile Include="..\XMR\TradeLabel.cs" />
+    <Compile Include="..\XMR\TradingRules.cs" />
+  </ItemGroup>
 </Project>
 
